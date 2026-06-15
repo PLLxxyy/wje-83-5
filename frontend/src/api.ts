@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { User, ConcertWithStats, ReviewWithDetails, Report, ArtistStats } from './types';
+import { User, ConcertWithStats, ReviewWithDetails, Report, ArtistStats, CommentWithDetails } from './types';
 
 const api = axios.create({
   baseURL: '/api',
@@ -61,7 +61,13 @@ export const reviewAPI = {
   }) => api.post<{ id: number; overall_score: number }>('/reviews', data),
   like: (id: number) => api.post<{ liked: boolean }>(`/reviews/${id}/like`),
   favorite: (id: number) => api.post<{ favorited: boolean }>(`/reviews/${id}/favorite`),
-  report: (id: number, reason: string) => api.post<{ success: boolean }>(`/reviews/${id}/report`, { reason })
+  report: (id: number, reason: string) => api.post<{ success: boolean }>(`/reviews/${id}/report`, { reason }),
+  getComments: (reviewId: number) =>
+    api.get<{ comments: CommentWithDetails[]; total: number }>(`/reviews/${reviewId}/comments`),
+  createComment: (reviewId: number, data: { content: string; parent_id?: number }) =>
+    api.post<{ comment: CommentWithDetails }>(`/reviews/${reviewId}/comments`, data),
+  deleteComment: (reviewId: number, commentId: number) =>
+    api.delete<{ success: boolean }>(`/reviews/${reviewId}/comments/${commentId}`)
 };
 
 export const uploadAPI = {

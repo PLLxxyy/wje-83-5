@@ -55,6 +55,21 @@ export interface ReviewWithDetails extends Review {
   is_favorited: number;
 }
 
+export interface Comment {
+  id: number;
+  review_id: number;
+  user_id: number;
+  parent_id: number | null;
+  content: string;
+  created_at: string;
+}
+
+export interface CommentWithDetails extends Comment {
+  username: string;
+  user_avatar?: string;
+  reply_to_username?: string;
+}
+
 export interface Report {
   id: number;
   user_id: number;

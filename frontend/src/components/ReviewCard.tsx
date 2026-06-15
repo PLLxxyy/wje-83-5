@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ReviewWithDetails } from '../types';
+import { ReviewWithDetails, CommentWithDetails } from '../types';
 import { reviewAPI } from '../api';
 import { useAuth } from '../context/AuthContext';
 
@@ -14,6 +14,33 @@ export default function ReviewCard({ review, onUpdate }: ReviewCardProps) {
   const navigate = useNavigate();
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportReason, setReportReason] = useState('');
+  const [showComments, setShowComments] = useState(false);
+  const [comments, setComments] = useState<CommentWithDetails[]>([]);
+  const [commentCount, setCommentCount] = useState(0);
+  const [commentContent, setCommentContent] = useState('');
+  const [replyTo, setReplyTo] = useState<{ id: number; username: string } | null>(null);
+  const [replyContent, setReplyContent] = useState('');
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [submittingComment, setSubmittingComment] = useState(false);
+
+  useEffect(() => {
+    if (showComments) {
+      loadComments();
+    }
+  }, [showComments]);
+
+  const loadComments = async () => {
+    setLoadingComments(true);
+    try {
+      const res = await reviewAPI.getComments(review.id);
+      setComments(res.data.comments);
+      setCommentCount(res.data.total);
+    } catch (err: any) {
+      console.error('加载评论失败:', err);
+    } finally {
+      setLoadingComments(false);
+    }
+  };
 
   const handleLike = async () => {
     if (!user) {
@@ -56,8 +83,82 @@ export default function ReviewCard({ review, onUpdate }: ReviewCardProps) {
     }
   };
 
+  const handleSubmitComment = async () => {
+    if (!user) {
+      navigate('/login');
+      return;
+    }
+    if (!commentContent.trim()) {
+      alert('评论内容不能为空');
+      return;
+    }
+    setSubmittingComment(true);
+    try {
+      const res = await reviewAPI.createComment(review.id, { content: commentContent });
+      setComments([...comments, res.data.comment]);
+      setCommentCount(commentCount + 1);
+      setCommentContent('');
+    } catch (err: any) {
+      alert(err.response?.data?.error || '评论失败');
+    } finally {
+      setSubmittingComment(false);
+    }
+  };
+
+  const handleSubmitReply = async (parentId: number) => {
+    if (!user) {
+      navigate('/login');
+      return;
+    }
+    if (!replyContent.trim()) {
+      alert('回复内容不能为空');
+      return;
+    }
+    setSubmittingComment(true);
+    try {
+      const res = await reviewAPI.createComment(review.id, { content: replyContent, parent_id: parentId });
+      setComments([...comments, res.data.comment]);
+      setCommentCount(commentCount + 1);
+      setReplyTo(null);
+      setReplyContent('');
+    } catch (err: any) {
+      alert(err.response?.data?.error || '回复失败');
+    } finally {
+      setSubmittingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: number) => {
+    if (!confirm('确定要删除这条评论吗？')) {
+      return;
+    }
+    try {
+      await reviewAPI.deleteComment(review.id, commentId);
+      const deletedIds = new Set<number>();
+      deletedIds.add(commentId);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        comments.forEach(c => {
+          if (c.parent_id && deletedIds.has(c.parent_id) && !deletedIds.has(c.id)) {
+            deletedIds.add(c.id);
+            changed = true;
+          }
+        });
+      }
+      const remaining = comments.filter(c => !deletedIds.has(c.id));
+      setComments(remaining);
+      setCommentCount(remaining.length);
+    } catch (err: any) {
+      alert(err.response?.data?.error || '删除失败');
+    }
+  };
+
   const images = JSON.parse(review.images || '[]');
   const videos = JSON.parse(review.videos || '[]');
+
+  const topLevelComments = comments.filter(c => !c.parent_id);
+  const getReplies = (parentId: number) => comments.filter(c => c.parent_id === parentId);
 
   return (
     <div className="review-card">
@@ -137,10 +238,175 @@ export default function ReviewCard({ review, onUpdate }: ReviewCardProps) {
         >
           ⭐ {review.favorites_count}
         </button>
+        <button 
+          className="action-btn"
+          onClick={() => setShowComments(!showComments)}
+        >
+          💬 {commentCount}
+        </button>
         <button className="action-btn" onClick={() => setShowReportModal(true)}>
           🚩 举报
         </button>
       </div>
+
+      {showComments && (
+        <div className="comments-section">
+          <div className="comments-header">
+            <span className="comments-title">评论 ({commentCount})</span>
+          </div>
+
+          <div className="comment-input-area">
+            <textarea
+              className="comment-input"
+              placeholder={user ? '写下你的评论...' : '请先登录后评论'}
+              value={commentContent}
+              onChange={e => setCommentContent(e.target.value)}
+              rows={3}
+              disabled={!user}
+            />
+            <div className="comment-input-actions">
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={handleSubmitComment}
+                disabled={submittingComment || !commentContent.trim()}
+              >
+                {submittingComment ? '发送中...' : '发表评论'}
+              </button>
+            </div>
+          </div>
+
+          {loadingComments ? (
+            <div className="loading">
+              <div className="spinner" />
+            </div>
+          ) : topLevelComments.length === 0 ? (
+            <div className="empty-comments">暂无评论，快来抢沙发吧～</div>
+          ) : (
+            <div className="comments-list">
+              {topLevelComments.map(comment => (
+                <div key={comment.id} className="comment-item">
+                  <div className="comment-avatar">
+                    {comment.user_avatar ? (
+                      <img src={comment.user_avatar} alt="" />
+                    ) : (
+                      comment.username.charAt(0).toUpperCase()
+                    )}
+                  </div>
+                  <div className="comment-content-wrap">
+                    <div className="comment-meta">
+                      <span className="comment-username">{comment.username}</span>
+                      <span className="comment-time">{new Date(comment.created_at).toLocaleString('zh-CN')}</span>
+                    </div>
+                    <div className="comment-text">{comment.content}</div>
+                    <div className="comment-actions">
+                      <button
+                        className="comment-action-btn"
+                        onClick={() => {
+                          if (!user) {
+                            navigate('/login');
+                            return;
+                          }
+                          setReplyTo({ id: comment.id, username: comment.username });
+                          setReplyContent('');
+                        }}
+                      >
+                        回复
+                      </button>
+                      {user && user.id === comment.user_id && (
+                        <button
+                          className="comment-action-btn delete"
+                          onClick={() => handleDeleteComment(comment.id)}
+                        >
+                          删除
+                        </button>
+                      )}
+                    </div>
+
+                    {replyTo && replyTo.id === comment.id && (
+                      <div className="reply-input-area">
+                        <div className="reply-to-info">回复 @{replyTo.username}：</div>
+                        <textarea
+                          className="comment-input"
+                          placeholder="写下你的回复..."
+                          value={replyContent}
+                          onChange={e => setReplyContent(e.target.value)}
+                          rows={2}
+                        />
+                        <div className="comment-input-actions">
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setReplyTo(null)}
+                          >
+                            取消
+                          </button>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => handleSubmitReply(comment.id)}
+                            disabled={submittingComment || !replyContent.trim()}
+                          >
+                            {submittingComment ? '发送中...' : '回复'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {getReplies(comment.id).length > 0 && (
+                      <div className="replies-list">
+                        {getReplies(comment.id).map(reply => (
+                          <div key={reply.id} className="reply-item">
+                            <div className="comment-avatar small">
+                              {reply.user_avatar ? (
+                                <img src={reply.user_avatar} alt="" />
+                              ) : (
+                                reply.username.charAt(0).toUpperCase()
+                              )}
+                            </div>
+                            <div className="comment-content-wrap">
+                              <div className="comment-meta">
+                                <span className="comment-username">{reply.username}</span>
+                                {reply.reply_to_username && (
+                                  <span className="reply-to">回复 @{reply.reply_to_username}</span>
+                                )}
+                                <span className="comment-time">
+                                  {new Date(reply.created_at).toLocaleString('zh-CN')}
+                                </span>
+                              </div>
+                              <div className="comment-text">{reply.content}</div>
+                              <div className="comment-actions">
+                                <button
+                                  className="comment-action-btn"
+                                  onClick={() => {
+                                    if (!user) {
+                                      navigate('/login');
+                                      return;
+                                    }
+                                    setReplyTo({ id: comment.id, username: reply.username });
+                                    setReplyContent('');
+                                  }}
+                                >
+                                  回复
+                                </button>
+                                {user && user.id === reply.user_id && (
+                                  <button
+                                    className="comment-action-btn delete"
+                                    onClick={() => handleDeleteComment(reply.id)}
+                                  >
+                                    删除
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {showReportModal && (
         <div className="modal-overlay" onClick={() => setShowReportModal(false)}>

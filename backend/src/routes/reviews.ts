@@ -1,7 +1,7 @@
 import express from 'express';
 import { allQuery, getQuery, runQuery } from '../database';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
-import { ReviewWithDetails, Review } from '../types';
+import { ReviewWithDetails, Review, CommentWithDetails } from '../types';
 
 const router = express.Router();
 
@@ -301,6 +301,106 @@ router.post('/:id/report', authenticateToken, async (req: AuthRequest, res) => {
       'INSERT INTO reports (user_id, review_id, reason) VALUES (?, ?, ?)',
       [userId, reviewId, reason]
     );
+
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.get('/:id/comments', async (req: AuthRequest, res) => {
+  try {
+    const { id } = req.params;
+
+    const sql = `
+      SELECT c.*,
+        u.username, u.avatar as user_avatar,
+        (SELECT username FROM users WHERE id = (SELECT user_id FROM comments WHERE id = c.parent_id)) as reply_to_username
+      FROM comments c
+      JOIN users u ON c.user_id = u.id
+      WHERE c.review_id = ?
+      ORDER BY c.created_at ASC
+    `;
+    const comments = await allQuery<CommentWithDetails>(sql, [id]);
+
+    const countResult = await getQuery<{ total: number }>(
+      'SELECT COUNT(*) as total FROM comments WHERE review_id = ?',
+      [id]
+    );
+
+    res.json({
+      comments,
+      total: countResult?.total || 0
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.post('/:id/comments', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    const userId = req.user!.id;
+    const reviewId = req.params.id;
+    const { content, parent_id } = req.body;
+
+    if (!content || !content.trim()) {
+      return res.status(400).json({ error: '评论内容不能为空' });
+    }
+
+    const review = await getQuery('SELECT id FROM reviews WHERE id = ? AND status = ?', [reviewId, 'approved']);
+    if (!review) {
+      return res.status(404).json({ error: '评价不存在' });
+    }
+
+    let parentComment = null;
+    if (parent_id) {
+      parentComment = await getQuery('SELECT id, user_id FROM comments WHERE id = ? AND review_id = ?', [parent_id, reviewId]);
+      if (!parentComment) {
+        return res.status(404).json({ error: '回复的评论不存在' });
+      }
+    }
+
+    const result = await runQuery(
+      'INSERT INTO comments (review_id, user_id, parent_id, content) VALUES (?, ?, ?, ?)',
+      [reviewId, userId, parent_id || null, content.trim()]
+    );
+
+    const comment = await getQuery<CommentWithDetails>(
+      `SELECT c.*,
+        u.username, u.avatar as user_avatar,
+        (SELECT username FROM users WHERE id = (SELECT user_id FROM comments WHERE id = c.parent_id)) as reply_to_username
+      FROM comments c
+      JOIN users u ON c.user_id = u.id
+      WHERE c.id = ?`,
+      [result.lastID]
+    );
+
+    res.json({ comment });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.delete('/:id/comments/:commentId', authenticateToken, async (req: AuthRequest, res) => {
+  try {
+    const userId = req.user!.id;
+    const { commentId } = req.params;
+
+    const comment = await getQuery<{ user_id: number; parent_id: number | null }>(
+      'SELECT user_id, parent_id FROM comments WHERE id = ?',
+      [commentId]
+    );
+
+    if (!comment) {
+      return res.status(404).json({ error: '评论不存在' });
+    }
+
+    if (comment.user_id !== userId) {
+      return res.status(403).json({ error: '无权删除此评论' });
+    }
+
+    await runQuery('DELETE FROM comments WHERE parent_id = ?', [commentId]);
+    await runQuery('DELETE FROM comments WHERE id = ?', [commentId]);
 
     res.json({ success: true });
   } catch (error: any) {

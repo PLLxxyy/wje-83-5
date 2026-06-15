@@ -83,7 +83,21 @@ function initDatabase() {
       FOREIGN KEY (review_id) REFERENCES reviews (id)
     )`);
 
+    db.run(`CREATE TABLE IF NOT EXISTS comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      review_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      parent_id INTEGER,
+      content TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users (id),
+      FOREIGN KEY (review_id) REFERENCES reviews (id),
+      FOREIGN KEY (parent_id) REFERENCES comments (id)
+    )`);
+
     db.run(`CREATE INDEX IF NOT EXISTS idx_reviews_concert ON reviews(concert_id)`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_comments_review ON comments(review_id)`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id)`);
     db.run(`CREATE INDEX IF NOT EXISTS idx_reviews_user ON reviews(user_id)`);
     db.run(`CREATE INDEX IF NOT EXISTS idx_reviews_status ON reviews(status)`);
     db.run(`CREATE INDEX IF NOT EXISTS idx_concerts_artist ON concerts(artist)`);
